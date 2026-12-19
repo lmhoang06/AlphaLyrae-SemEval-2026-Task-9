@@ -69,4 +69,4 @@ S2 and S3 use separate output directories and are independent after S1. This use
 
 The full encoder is downloaded into `POLAR_CACHE_DIR` on first use. Outputs and caches under `/kaggle/working` survive during the current session but are not a durable backup. Attach a Kaggle Dataset or download the confirmation directory after each task if you need it across sessions. Do not reuse a directory containing `run.json` or fold checkpoints for a new training run; choose another `POLAR_CONFIRM_RUN`.
 
-The published branch is required for `git clone --branch ...` to work. This workspace currently contains the refactor as an uncommitted local branch, so it is not available to Kaggle until it is committed and pushed or transferred there as a patch.
+The refactor is published on `refactor/polar-research-package`, so the `git clone --branch ...` command above can be used directly from Kaggle.
