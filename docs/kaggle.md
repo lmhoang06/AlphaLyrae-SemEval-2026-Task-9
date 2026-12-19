@@ -51,19 +51,34 @@ S1 must finish before S2 or S3 because both downstream tasks transfer from the S
 
 ## Use both T4 GPUs
 
-The legacy FGM trainer intentionally rejects a process that sees more than one GPU. The wrapper therefore defaults to `POLAR_CUDA_VISIBLE_DEVICES=0`; it does not launch distributed training or change the reported protocol. A dual T4 instance can still run independent downstream jobs concurrently after S1:
+The legacy FGM trainer intentionally rejects a process that sees more than one GPU. The wrapper therefore defaults to `POLAR_CUDA_VISIBLE_DEVICES=0`; it does not launch distributed training or change the reported protocol. After S1 has completed, paste this **whole block into one Kaggle notebook cell**. The setup is repeated here because shell exports from a previous notebook cell may not carry over:
 
-```bash
+```sh
+%%bash
+set -euo pipefail
+cd /kaggle/working/AlphaLyrae-SemEval-2026-Task-9
+export POLAR_DATA_DIR=/kaggle/working/data-public
+export POLAR_CONFIRM_RUN=/kaggle/working/outputs/confirmation-kaggle-01
+export POLAR_CACHE_DIR=/kaggle/working/huggingface/hub
+export HF_HOME=/kaggle/working/huggingface
+export HF_HUB_CACHE="$POLAR_CACHE_DIR"
+export POLAR_DEVICE=cuda
+export OMP_NUM_THREADS=2
+
 POLAR_CUDA_VISIBLE_DEVICES=0 bash scripts/run_confirmation.sh subtask2 run \
   > /kaggle/working/subtask2.log 2>&1 &
 s2_pid=$!
 POLAR_CUDA_VISIBLE_DEVICES=1 bash scripts/run_confirmation.sh subtask3 run \
   > /kaggle/working/subtask3.log 2>&1 &
 s3_pid=$!
-wait "$s2_pid" "$s3_pid"
+s2_status=0
+s3_status=0
+wait "$s2_pid" || s2_status=$?
+wait "$s3_pid" || s3_status=$?
+(( s2_status == 0 && s3_status == 0 ))
 ```
 
-S2 and S3 use separate output directories and are independent after S1. This uses one process per T4, rather than combining the two cards into one training process. If the notebook interface does not keep background jobs alive, run the two commands in separate terminal sessions instead.
+S2 and S3 use separate output directories and are independent after S1. This uses one process per T4, rather than combining the two cards into one training process. Check `/kaggle/working/subtask2.log` and `subtask3.log` for progress. If the notebook interface does not keep background jobs alive, run the two commands in separate terminal sessions, with the same exports in each terminal.
 
 ## Runtime and persistence
 
