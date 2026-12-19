@@ -1,0 +1,7 @@
+task: 3
+variant: no_transfer
+loss: asl
+transfer: false
+use_llrd: true
+fgm_epsilon: 0.2
+protocol: oracle_dev

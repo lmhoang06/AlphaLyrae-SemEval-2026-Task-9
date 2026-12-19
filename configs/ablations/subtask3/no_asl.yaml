@@ -1,0 +1,9 @@
+task: 3
+variant: no_asl
+loss: bce
+# Unlike S2, the S3 no_asl notebook does load the S1 fold-2 encoder.
+transfer: true
+init_fold: 2
+use_llrd: true
+fgm_epsilon: 0.2
+protocol: oracle_dev

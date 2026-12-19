@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper in preferred-citation."
+type: software
+title: "AlphaLyrae — SemEval-2026 Task 9"
+authors:
+  - family-names: Le
+    given-names: Minh-Hoang
+  - family-names: Phung Khac
+    given-names: Khoan
+repository-code: "https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9"
+url: "https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9"
+license: MIT
+preferred-citation:
+  type: conference-paper
+  title: "AlphaLyrae at SemEval-2026 Task 9: Metric Learning and Asymmetric Loss for Chinese Polarization Analysis"
+  authors:
+    - family-names: Le
+      given-names: Minh-Hoang
+    - family-names: Phung
+      given-names: Khoan
+  year: 2026
+  month: 7
+  collection-title: "Proceedings of the 20th International Workshop on Semantic Evaluation (2026)"
+  start: 503
+  end: 508
+  publisher:
+    name: "Association for Computational Linguistics"
+  doi: "10.18653/v1/2026.semeval-1.72"
+  url: "https://aclanthology.org/2026.semeval-1.72/"

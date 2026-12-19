@@ -1,0 +1,72 @@
+# Kaggle and Colab runs
+
+The confirmation runner is portable after the repository branch has been published. It does not require the local `.venv`; the wrapper falls back to `python3` and adds `src/` to `PYTHONPATH`. The data repository remains a separate checkout.
+
+## Prepare a Kaggle notebook
+
+Enable GPU acceleration, preferably a Kaggle instance with two T4 GPUs, then run this in a notebook cell or terminal. Replace the branch name if the published branch uses another name.
+
+```bash
+cd /kaggle/working
+git clone --branch refactor/polar-research-package --single-branch \
+  https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9.git
+git clone https://github.com/Polar-SemEval/data-public.git
+cd AlphaLyrae-SemEval-2026-Task-9
+
+# Install the package dependencies into the Kaggle Python environment.
+# Kaggle commonly already has torch; the resolver keeps a compatible install.
+python -m pip install -e .
+
+export POLAR_DATA_DIR=/kaggle/working/data-public
+export POLAR_CONFIRM_RUN=/kaggle/working/outputs/confirmation-kaggle-01
+export POLAR_CACHE_DIR=/kaggle/working/huggingface/hub
+export HF_HOME=/kaggle/working/huggingface
+export HF_HUB_CACHE="$POLAR_CACHE_DIR"
+export POLAR_DEVICE=cuda
+export POLAR_CUDA_VISIBLE_DEVICES=0
+export OMP_NUM_THREADS=2
+```
+
+The data revision used during repository validation is `43789fdb3464199e7480752f2ce521c697ce722f`. For an exact confirmation input, pin the checkout after cloning:
+
+```bash
+git -C /kaggle/working/data-public checkout 43789fdb3464199e7480752f2ce521c697ce722f
+```
+
+Run a no-training preflight before committing GPU time:
+
+```bash
+bash scripts/run_confirmation.sh subtask1 plan
+```
+
+Then run one task at a time, keeping the same `POLAR_CONFIRM_RUN`:
+
+```bash
+bash scripts/run_confirmation.sh subtask1 run
+bash scripts/run_confirmation.sh subtask2 run
+bash scripts/run_confirmation.sh subtask3 run
+```
+
+S1 must finish before S2 or S3 because both downstream tasks transfer from the S1 fold 2 checkpoint and use its test prediction CSV. Save or download `/kaggle/working/outputs/confirmation-kaggle-01/` after each completed task if the session may be reclaimed.
+
+## Use both T4 GPUs
+
+The legacy FGM trainer intentionally rejects a process that sees more than one GPU. The wrapper therefore defaults to `POLAR_CUDA_VISIBLE_DEVICES=0`; it does not launch distributed training or change the reported protocol. A dual T4 instance can still run independent downstream jobs concurrently after S1:
+
+```bash
+POLAR_CUDA_VISIBLE_DEVICES=0 bash scripts/run_confirmation.sh subtask2 run \
+  > /kaggle/working/subtask2.log 2>&1 &
+s2_pid=$!
+POLAR_CUDA_VISIBLE_DEVICES=1 bash scripts/run_confirmation.sh subtask3 run \
+  > /kaggle/working/subtask3.log 2>&1 &
+s3_pid=$!
+wait "$s2_pid" "$s3_pid"
+```
+
+S2 and S3 use separate output directories and are independent after S1. This uses one process per T4, rather than combining the two cards into one training process. If the notebook interface does not keep background jobs alive, run the two commands in separate terminal sessions instead.
+
+## Runtime and persistence
+
+The full encoder is downloaded into `POLAR_CACHE_DIR` on first use. Outputs and caches under `/kaggle/working` survive during the current session but are not a durable backup. Attach a Kaggle Dataset or download the confirmation directory after each task if you need it across sessions. Do not reuse a directory containing `run.json` or fold checkpoints for a new training run; choose another `POLAR_CONFIRM_RUN`.
+
+The published branch is required for `git clone --branch ...` to work. This workspace currently contains the refactor as an uncommitted local branch, so it is not available to Kaggle until it is committed and pushed or transferred there as a patch.

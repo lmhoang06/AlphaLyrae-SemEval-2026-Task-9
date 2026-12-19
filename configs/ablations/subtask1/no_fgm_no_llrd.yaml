@@ -1,0 +1,13 @@
+task: 1
+variant: no_fgm_no_llrd
+fgm_epsilon: 0.0
+use_llrd: false
+# The notebook omits LR/WD in TrainingArguments; these are its effective defaults.
+learning_rate: 5.0e-5
+weight_decay: 0.0
+# This notebook reaches create_optimizer and adds the loss parameter group.
+optimize_centers: true
+loss_learning_rate: 0.01
+loss_weight_decay: 0.01
+selection_embedding: embeddings
+protocol: oracle_dev

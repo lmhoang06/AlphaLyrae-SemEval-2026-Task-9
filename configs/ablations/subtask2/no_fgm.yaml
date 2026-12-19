@@ -1,0 +1,8 @@
+task: 2
+variant: no_fgm
+loss: asl
+transfer: true
+init_fold: 2
+use_llrd: true
+fgm_epsilon: 0.0
+protocol: oracle_dev

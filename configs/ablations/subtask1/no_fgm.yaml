@@ -1,0 +1,7 @@
+task: 1
+variant: no_fgm
+fgm_epsilon: 0.0
+use_llrd: true
+optimize_centers: false
+selection_embedding: embeddings
+protocol: oracle_dev

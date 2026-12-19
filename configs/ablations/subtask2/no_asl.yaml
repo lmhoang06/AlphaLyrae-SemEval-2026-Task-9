@@ -1,0 +1,8 @@
+task: 2
+variant: no_asl
+loss: bce
+# Historical S2 no_asl also omits the transfer load. This is not an ASL-only study.
+transfer: false
+use_llrd: true
+fgm_epsilon: 0.2
+protocol: oracle_dev

@@ -1,0 +1,2 @@
+# Dependency metadata lives in pyproject.toml. Install a suitable CUDA/CPU torch first.
+-e .[notebooks]

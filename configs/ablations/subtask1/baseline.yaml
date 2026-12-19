@@ -1,0 +1,9 @@
+task: 1
+variant: baseline
+loss: cross_entropy
+transfer: false
+use_llrd: false
+fgm_epsilon: 0.0
+max_steps: 300
+eval_steps: 10
+protocol: oracle_dev

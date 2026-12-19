@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alphalyrae-polar"
+version = "0.1.0"
+description = "AlphaLyrae research pipelines for SemEval-2026 Task 9 (Chinese POLAR)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [
+    {name = "Minh-Hoang Le"},
+    {name = "Khoan Phung Khac"},
+]
+dependencies = [
+    "torch>=2.6,<3",
+    "transformers==4.55.4",
+    "accelerate>=1.9,<2",
+    "pytorch-metric-learning==2.9.0",
+    "iterative-stratification==0.1.9",
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<4",
+    "scikit-learn>=1.5,<2",
+    "PyYAML>=6,<7",
+    "safetensors>=0.5,<1",
+    "faiss-cpu>=1.9,<2",
+]
+
+[project.optional-dependencies]
+notebooks = ["jupyterlab>=4,<5", "ipykernel>=6,<8", "matplotlib>=3.9,<4"]
+
+[project.urls]
+Repository = "https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9"
+Paper = "https://aclanthology.org/2026.semeval-1.72/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
