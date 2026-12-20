@@ -28,8 +28,8 @@ cd AlphaLyrae-SemEval-2026-Task-9
 
 # Install the package dependencies into the Kaggle Python environment.
 # Kaggle commonly already has torch; the resolver keeps a compatible install.
+python -m pip install -U kaggle
 python -m pip install -e .
-python -m pip install kaggle
 
 export POLAR_DATA_DIR=/kaggle/working/data-public
 export POLAR_CONFIRM_RUN=/kaggle/working/outputs/confirmation-kaggle-01
@@ -75,7 +75,7 @@ subprocess.run([sys.executable, "scripts/run_kaggle_confirmation.py"], check=Tru
 
 For a new S1 run, five fold workers run in pairs on the two T4s. Per-fold data, batch, loss, optimizer, and Trainer seed stay the same. A deterministic fold-specific initialization seed replaces the previous sequential RNG carryover, so the fold runs are reproducible but are not bit-for-bit equivalent to the old sequential S1 run. Existing completed S1 is reused and never retrained.
 
-After each completed fold, the temporary Trainer checkpoint copies are removed. After each task's predictions and evaluations finish, all its final checkpoints are archived to its private Kaggle Dataset. The Kaggle API can return before a new Dataset is ready, so the orchestrator waits for `datasets files` to become available and checks that the archive is listed. On Save and Run All retry, it detects an archive that Kaggle already accepted and avoids uploading a duplicate. Local copies are deleted only after that check succeeds. S1 fold 2 remains local for S2/S3 transfer. S2 and S3 run sequentially to reduce shared-disk peaks.
+After each completed fold, the temporary Trainer checkpoint copies are removed. After each task's predictions and evaluations finish, the complete task output is archived as a timestamped tar in its private Kaggle Dataset. Kaggle Dataset creation/versioning is asynchronous: the runner prints the CLI result, treats an exit-zero creation/version error as a failure, polls until the exact archive is listed, and only then writes its receipt and releases local weights. It checks free disk before creating the archive and before downloading/extracting a restore. On Save and Run All retry, it first looks for a verified remote archive—including the earlier legacy layout from the failed S1 attempt—restores it when local outputs are absent, evaluates it if its archived evaluation artifacts are missing, and uploads a complete replacement tar. A completed downstream task is not skipped until its archive has been verified. S1 fold 2 remains local for S2/S3 transfer. S2 and S3 run sequentially to reduce shared-disk peaks.
 
 ## Runtime and persistence
 
