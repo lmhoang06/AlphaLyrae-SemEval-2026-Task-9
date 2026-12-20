@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 from polar.artifacts import write_json
 from polar.config import load_config
@@ -116,6 +117,29 @@ def checkpoint_dataset(task: int) -> str:
     return f"{CHECKPOINT_OWNER}/alphalyrae-polar-subtask{task}-checkpoints"
 
 
+def dataset_files_when_ready(dataset: str, archive_name: str, *, timeout_seconds: int = 1800) -> tuple[bool, str]:
+    """Wait for Kaggle dataset processing and return whether the archive exists."""
+    deadline = time.monotonic() + timeout_seconds
+    last_output = ""
+    while True:
+        result = subprocess.run(
+            ["kaggle", "datasets", "files", dataset, "--page-size", "200"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        last_output = result.stdout
+        if result.returncode == 0:
+            return archive_name in result.stdout, result.stdout
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"Timed out waiting for Kaggle Dataset {dataset} to become listable. "
+                f"Last API output:\n{last_output[-4000:]}"
+            )
+        print(f"Kaggle Dataset is still processing; checking again in 30 seconds ({remaining / 60:.1f} min remain).",
+              flush=True)
+        time.sleep(min(30, remaining))
+
+
 def upload_and_release(task: int) -> None:
     output = output_for(task)
     checkpoints = final_fold_checkpoints(output)
@@ -153,19 +177,33 @@ def upload_and_release(task: int) -> None:
             if path.is_file():
                 bundle.add(path, arcname=f"subtask{task}/{name}")
 
-    probe = subprocess.run(["kaggle", "datasets", "files", dataset, "--page-size", "1"],
-                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if probe.returncode == 0:
+    status = subprocess.run(["kaggle", "datasets", "status", dataset],
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if status.returncode == 0:
+        dataset_exists = True
+        already_uploaded, _ = dataset_files_when_ready(dataset, archive.name)
+    else:
+        listing = subprocess.run(["kaggle", "datasets", "files", dataset, "--page-size", "200"],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        dataset_exists = listing.returncode == 0
+        already_uploaded = listing.returncode == 0 and archive.name in listing.stdout
+
+    if already_uploaded:
+        print(f"Kaggle Dataset already contains {archive.name}; skipping duplicate upload.", flush=True)
+    elif dataset_exists:
         command = ["kaggle", "datasets", "version", "-p", str(staging), "-m",
                    f"Upload completed POLAR S{task} fold checkpoints", "-q", "-t"]
     else:
         command = ["kaggle", "datasets", "create", "-p", str(staging), "-q", "-t"]
-    print(f"Uploading S{task} checkpoints to private Kaggle Dataset {dataset}.", flush=True)
-    subprocess.run(command, check=True)
-    verify = subprocess.run(["kaggle", "datasets", "files", dataset, "--page-size", "20"],
-                            check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if archive.name not in verify.stdout:
-        raise RuntimeError(f"Kaggle Dataset did not report uploaded archive {archive.name}; local weights kept.")
+    if not already_uploaded:
+        print(f"Uploading S{task} checkpoints to private Kaggle Dataset {dataset}.", flush=True)
+        subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        uploaded, output_text = dataset_files_when_ready(dataset, archive.name)
+        if not uploaded:
+            raise RuntimeError(
+                f"Kaggle Dataset became ready but does not list {archive.name}; local weights kept. "
+                f"API output:\n{output_text[-4000:]}"
+            )
 
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(receipt_path, {"dataset": dataset, "archive": archive.name, "uploaded_at": datetime.now(timezone.utc).isoformat()})

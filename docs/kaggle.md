@@ -75,7 +75,7 @@ subprocess.run([sys.executable, "scripts/run_kaggle_confirmation.py"], check=Tru
 
 For a new S1 run, five fold workers run in pairs on the two T4s. Per-fold data, batch, loss, optimizer, and Trainer seed stay the same. A deterministic fold-specific initialization seed replaces the previous sequential RNG carryover, so the fold runs are reproducible but are not bit-for-bit equivalent to the old sequential S1 run. Existing completed S1 is reused and never retrained.
 
-After each completed fold, the temporary Trainer checkpoint copies are removed. After each task's predictions and evaluations finish, all its final checkpoints are archived to its private Kaggle Dataset and verified before local copies are deleted. S1 fold 2 remains local for S2/S3 transfer. The remote datasets retain all final checkpoints; local logs, predictions, OOF arrays, thresholds, and reports remain under the confirmation directory. S2 and S3 run sequentially to reduce shared-disk peaks.
+After each completed fold, the temporary Trainer checkpoint copies are removed. After each task's predictions and evaluations finish, all its final checkpoints are archived to its private Kaggle Dataset. The Kaggle API can return before a new Dataset is ready, so the orchestrator waits for `datasets files` to become available and checks that the archive is listed. On Save and Run All retry, it detects an archive that Kaggle already accepted and avoids uploading a duplicate. Local copies are deleted only after that check succeeds. S1 fold 2 remains local for S2/S3 transfer. S2 and S3 run sequentially to reduce shared-disk peaks.
 
 ## Runtime and persistence
 
