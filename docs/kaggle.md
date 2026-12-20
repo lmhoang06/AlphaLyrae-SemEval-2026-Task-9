@@ -39,15 +39,24 @@ Run a no-training preflight before committing GPU time:
 bash scripts/run_confirmation.sh subtask1 plan
 ```
 
-Then run one task at a time, keeping the same `POLAR_CONFIRM_RUN`:
+Run S1 in its own cell first, keeping the same `POLAR_CONFIRM_RUN`. Save its output to a log so a Kaggle cell failure preserves the Python traceback:
 
 ```bash
-bash scripts/run_confirmation.sh subtask1 run
-bash scripts/run_confirmation.sh subtask2 run
-bash scripts/run_confirmation.sh subtask3 run
+set -o pipefail
+bash scripts/run_confirmation.sh subtask1 run 2>&1 | tee /kaggle/working/subtask1.log
 ```
 
-S1 must finish before S2 or S3 because both downstream tasks transfer from the S1 fold 2 checkpoint and use its test prediction CSV. Save or download `/kaggle/working/outputs/confirmation-kaggle-01/` after each completed task if the session may be reclaimed.
+Wait for exit code 0 and verify that `subtask1/final/run.json` says `"status": "completed"` and `subtask1/final/predictions/test/pred_zho.csv` exists before launching downstream work. S2 and S3 both transfer from the S1 fold 2 checkpoint and use its test prediction CSV. Save or download `/kaggle/working/outputs/confirmation-kaggle-01/` after S1 if the session may be reclaimed.
+
+If S1 fails, do not start the dual-GPU cell. Inspect these files and the final traceback in the Kaggle output:
+
+```bash
+cat /kaggle/working/outputs/confirmation-kaggle-01/subtask1/final/run.json
+ls -lt /kaggle/working/outputs/confirmation-kaggle-01/confirmation
+tail -n 100 /kaggle/working/subtask1.log
+```
+
+`run.json` records the completed folds and, for a caught training exception, its error. A status left as `running` usually means the process was terminated before it could record the exception. The current runner does not resume an interrupted fold; preserve the directory and logs when diagnosing instead of rerunning training into the same output path.
 
 ## Use both T4 GPUs
 
