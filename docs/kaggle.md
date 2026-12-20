@@ -4,13 +4,24 @@ The confirmation runner is portable after the repository branch has been publish
 
 ## Prepare a Kaggle notebook
 
-Enable GPU acceleration, preferably a Kaggle instance with two T4 GPUs, then run this in a notebook cell or terminal. Replace the branch name if the published branch uses another name.
+Enable GPU acceleration, preferably a Kaggle instance with two T4 GPUs. This setup cell is safe to rerun with Kaggle's Save and Run All: it updates an existing code checkout or clones it on the first run, and pins the data checkout to the validated revision.
 
 ```bash
+%%bash
+set -euo pipefail
 cd /kaggle/working
-git clone --branch refactor/polar-research-package --single-branch \
-  https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9.git
-git clone https://github.com/Polar-SemEval/data-public.git
+if [[ -d AlphaLyrae-SemEval-2026-Task-9/.git ]]; then
+  git -C AlphaLyrae-SemEval-2026-Task-9 fetch origin refactor/polar-research-package
+  git -C AlphaLyrae-SemEval-2026-Task-9 checkout -B refactor/polar-research-package \
+    origin/refactor/polar-research-package
+else
+  git clone --branch refactor/polar-research-package --single-branch \
+    https://github.com/lmhoang06/AlphaLyrae-SemEval-2026-Task-9.git
+fi
+if [[ ! -d data-public/.git ]]; then
+  git clone https://github.com/Polar-SemEval/data-public.git
+fi
+git -C data-public checkout 43789fdb3464199e7480752f2ce521c697ce722f
 cd AlphaLyrae-SemEval-2026-Task-9
 
 # Install the package dependencies into the Kaggle Python environment.
@@ -25,12 +36,6 @@ export HF_HUB_CACHE="$POLAR_CACHE_DIR"
 export POLAR_DEVICE=cuda
 export POLAR_CUDA_VISIBLE_DEVICES=0
 export OMP_NUM_THREADS=2
-```
-
-The data revision used during repository validation is `43789fdb3464199e7480752f2ce521c697ce722f`. For an exact confirmation input, pin the checkout after cloning:
-
-```bash
-git -C /kaggle/working/data-public checkout 43789fdb3464199e7480752f2ce521c697ce722f
 ```
 
 Run a no-training preflight before committing GPU time:
@@ -58,11 +63,11 @@ tail -n 100 /kaggle/working/subtask1.log
 
 `run.json` records the completed folds and, for a caught training exception, its error. A status left as `running` usually means the process was terminated before it could record the exception. The current runner does not resume an interrupted fold; preserve the directory and logs when diagnosing instead of rerunning training into the same output path.
 
-## Use both T4 GPUs
+## Save and Run All
 
-The legacy FGM trainer intentionally rejects a process that sees more than one GPU. The wrapper therefore defaults to `POLAR_CUDA_VISIBLE_DEVICES=0`; it does not launch distributed training or change the reported protocol. After S1 has completed, paste this **whole block into one Kaggle notebook cell**. The setup is repeated here because shell exports from a previous notebook cell may not carry over:
+Kaggle notebooks run the saved cells from the start. After the idempotent setup cell, use the orchestrator below as the training cell. It reuses completed S1, removes only failed S2/S3 first-fold outputs with no completed fold checkpoint, and writes logs under the confirmation directory. It runs S2 then S3 sequentially because the T4s share the same working disk.
 
-```sh
+```bash
 %%bash
 set -euo pipefail
 cd /kaggle/working/AlphaLyrae-SemEval-2026-Task-9
@@ -73,21 +78,10 @@ export HF_HOME=/kaggle/working/huggingface
 export HF_HUB_CACHE="$POLAR_CACHE_DIR"
 export POLAR_DEVICE=cuda
 export OMP_NUM_THREADS=2
-
-POLAR_CUDA_VISIBLE_DEVICES=0 bash scripts/run_confirmation.sh subtask2 run \
-  > /kaggle/working/subtask2.log 2>&1 &
-s2_pid=$!
-POLAR_CUDA_VISIBLE_DEVICES=1 bash scripts/run_confirmation.sh subtask3 run \
-  > /kaggle/working/subtask3.log 2>&1 &
-s3_pid=$!
-s2_status=0
-s3_status=0
-wait "$s2_pid" || s2_status=$?
-wait "$s3_pid" || s3_status=$?
-(( s2_status == 0 && s3_status == 0 ))
+python scripts/run_kaggle_confirmation.py
 ```
 
-S2 and S3 use separate output directories and are independent after S1. This uses one process per T4, rather than combining the two cards into one training process. Check `/kaggle/working/subtask2.log` and `subtask3.log` for progress. If the notebook interface does not keep background jobs alive, run the two commands in separate terminal sessions, with the same exports in each terminal.
+The script reuses S1 only when its completion record and test predictions are present. It archives failed first-fold run metadata before clearing that task's incomplete output and stops for manual review if any downstream final fold checkpoint already exists. S2 and S3 run on different T4s, one after the other; a single training process still sees exactly one GPU.
 
 ## Runtime and persistence
 
