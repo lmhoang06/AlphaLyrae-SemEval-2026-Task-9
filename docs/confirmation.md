@@ -10,14 +10,14 @@ The [shell wrapper](../scripts/run_confirmation.sh) selects one experiment and s
 # S1 only: train five folds, evaluate test, and evaluate the dev oracle protocol.
 bash scripts/run_confirmation.sh subtask1 run
 
-# S2 only: reuse S1 fold 2 and its test prediction CSV.
+# S2 only: reuse the selected best S1 fold and its test prediction CSV.
 bash scripts/run_confirmation.sh subtask2 run
 
-# S3 only: independently reuse S1 fold 2 and its test prediction CSV.
+# S3 only: independently reuse the selected best S1 fold and its test prediction CSV.
 bash scripts/run_confirmation.sh subtask3 run
 ```
 
-Finish S1 first. Then S2 and S3 can be run in either order. Each command trains only its selected task and writes to `../outputs/confirmation-01/subtaskN/final/`. S2/S3 do not retrain S1. Each task still uses five folds; splitting tasks does not change its experiment settings.
+Finish S1 first. Then S2 and S3 can be run in either order. Each command trains only its selected task and writes to `../outputs/confirmation-01/subtaskN/final/`. S2/S3 do not retrain S1. The transfer fold defaults to `init_fold: 2` in the configs (the legacy notebook choice); override it with `--init-fold N` to use the best S1 validation-P@1 fold selected by your run. Each task still uses five folds; splitting tasks does not change its experiment settings.
 
 For finer control, replace `run` with `plan`, `train`, `evaluate`, or `oracle`:
 
@@ -69,7 +69,7 @@ bash scripts/run_confirmation.sh ablation subtask3 no_fgm run
 bash scripts/run_confirmation.sh ablation subtask3 no_fgm_no_llrd run
 ```
 
-Each variant has a separate `../outputs/confirmation-01/subtaskN/VARIANT/` directory. Variants with transfer require the existing **final S1 fold-2 checkpoint**, while dev oracle evaluation does not use the S1 prediction gate. Ablations are not included in any `subtaskN run` command.
+Each variant has a separate `../outputs/confirmation-01/subtaskN/VARIANT/` directory. Variants with transfer require the existing final S1 transfer checkpoint selected by validation P@1 (the config default is fold 2, matching the legacy notebooks), while dev oracle evaluation does not use the S1 prediction gate. Ablations are not included in any `subtaskN run` command.
 
 Extra runner options can be appended. For another complete experiment, use the same `--run-dir` for its S1, S2, S3, and dependent ablations. The local workspace entry point `../run_confirmation.sh` accepts exactly the same commands from any working directory.
 
@@ -137,7 +137,7 @@ python -u scripts/confirm_results.py all \
   2>&1 | tee "$POLAR_CONFIRM_RUN/console.log"
 ```
 
-The `all` stage trains S1, S2, and S3; calibrates S2/S3 only on held-out training-fold predictions; predicts every test row; applies the S1 gate to both downstream branches; then runs the three separate dev oracle evaluations. S2 and S3 both transfer from final S1 fold 2.
+The `all` stage trains S1, S2, and S3; calibrates S2/S3 only on held-out training-fold predictions; predicts every test row; applies the S1 gate to both downstream branches; then runs the three separate dev oracle evaluations. S2 and S3 both transfer from the final S1 fold with the highest validation P@1 (the paper protocol; the original notebooks used fold 2). The Kaggle confirmation runner selects that fold automatically. For local `all`, pass `--init-fold N` to match the selected S1 fold if it is not the config default `2`.
 
 For planning, reserve approximately **5–9 hours** for `all`. The saved progress bars in the original final notebooks total about **89 minutes for S1, 70 minutes for S2, and 93 minutes for S3**: roughly **4 hours 12 minutes** across all 15 folds, with early stopping after 25,700 total steps. Extrapolating each task's recorded rate to the full 45,000-step budget gives about **7.5 hours of training**, before downloads and final evaluation. The notebook metadata lists a Tesla T4; this is a historical timing reference, not a benchmark of the current RTX 4060 Laptop GPU. Device throughput and early stopping can change the actual duration.
 
@@ -222,7 +222,7 @@ S2/S3 OOF arrays are reconstructed from their fold checkpoints if absent. If pre
 
 ## Optional historical ablations
 
-These are additional full training runs. Run them only if you want to check the paper's complete ablation table. They use the existing final S1 fold-2 checkpoint where their config specifies transfer. Their output directories are separate from the final runs.
+These are additional full training runs. Run them only if you want to check the paper's complete ablation table. They use the existing final S1 transfer checkpoint (config default fold 2; pass `--init-fold N` to use the validation-P@1-selected fold) where their config specifies transfer. Their output directories are separate from the final runs.
 
 For one variant:
 

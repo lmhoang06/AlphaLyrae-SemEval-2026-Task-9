@@ -10,7 +10,7 @@ The scientific reference is [Le and Phung (2026), Sections 3–5](https://aclant
 | Section 3: SoftTriple metric learning | `polar.training.trainers.SoftTripleLossTrainer` | 10 centers/class; lambda 20, gamma 0.1, margin 0.01 |
 | Section 3: priority labels and stratified folds | `polar.data.proxy_targets`, `make_folds` | seed 42; 5 folds |
 | Section 3: kNN and fold voting | `polar.inference.knn_probabilities`, `polar.pipelines.subtask1` | fixed submission k=49; threshold >=0.4 |
-| Section 3: downstream transfer and ASL | `polar.models.ErnieSoftTripleModel_MultiLabel`, `polar.losses`, `polar.pipelines.multilabel` | `subtask2.yaml` / `subtask3.yaml`; S1 init fold 2 |
+| Section 3: downstream transfer and ASL | `polar.models.ErnieSoftTripleModel_MultiLabel`, `polar.losses`, `polar.pipelines.multilabel` | `subtask2.yaml` / `subtask3.yaml`; S1 best validation-P@1 fold (legacy notebooks used fold 2) |
 | Section 4: optimizer, scheduler, regularization | `polar.training.optim`, `fgm`, `trainers` | AdamW, cosine, warmup 0.1, LLRD 0.95, FGM 0.2 |
 | Sections 4–5: calibration and evaluation | `polar.metrics`, `polar.inference.apply_cascade` | separate OOF and dev oracle protocols |
 | Section 5: official results and ablations | [results.md](results.md) | reported values, not regenerated measurements |
@@ -36,7 +36,7 @@ S1 stratification passes the proxy target plus the five topic columns to `Multil
 | P@1 uses PML's `AccuracyCalculator` with `ref_includes_query=True` | Use the same FAISS-backed implementation, including self-neighbor removal, lone-class handling, and duplicate-embedding ties. |
 | LLRD groups omit the encoder pooler | Retained and listed in optimizer audits; custom heads use `last_hidden_state[:, 0]`, so the pooler is unused. |
 | S1 baseline is a sequence classifier, trained for 300 steps and evaluated every 10 steps | Separate `cross_entropy` config; select the best checkpoint by loss, not P@1. |
-| Final S2/S3 transfer always loads `fold_2_best_model` | `transfer: true`, `init_fold: 2`. No automatic best-fold selection. Missing classifier and unused projection keys are reported; incomplete encoder transfers fail. |
+| Final S2/S3 transfer loads S1 best validation-P@1 fold | The paper selects the highest validation-P@1 S1 fold; the legacy notebooks hardcoded `fold_2_best_model` because fold 2 won their run. Config default `init_fold: 2` preserves that historical choice; `--init-fold` overrides it, and the Kaggle confirmation runner selects the winner from all five `run.json` fold records. Missing classifier and unused projection keys are reported; incomplete encoder transfers fail. |
 | S2 `no_asl` omits S1 transfer; S3 `no_asl` retains it | Task-specific configs preserve that difference. S2 `no_asl` is not a controlled ASL-only comparison. |
 | Downstream BCE uses `BCEWithLogitsLoss()`; ASL uses sum reduction | Keep BCE mean reduction and ASL sum reduction. These objectives differ in scale. |
 | ASL exponents are CUDA tensors stored as ordinary attributes | Nonpersistent buffers follow the model device while preserving checkpoint key sets. Scoped gradient disabling preserves caller grad mode. Loss/gradient parity is checked separately. |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -57,6 +58,19 @@ def final_fold_checkpoints(output: Path) -> list[Path]:
     if not checkpoint_root.is_dir():
         return []
     return sorted(checkpoint_root.glob("fold_*_best_model/model.safetensors"))
+
+
+def expected_fold_count(output: Path) -> int:
+    run = read_json(output / "run.json")
+    config = run.get("config") if isinstance(run, dict) else None
+    try:
+        return max(1, int((config or {}).get("folds", 5)))
+    except (TypeError, ValueError):
+        return 5
+
+
+def _finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def clear_failed_first_fold(task: int) -> None:
@@ -282,13 +296,21 @@ def validate_kaggle_owner() -> None:
 
 
 def release_local_checkpoints(task: int, checkpoints: list[Path]) -> None:
-    keep_fold = 2 if task == 1 else None
+    keep_fold = select_s1_fold()[0] if task == 1 else None
+    if task == 1 and checkpoints:
+        expected = f"fold_{keep_fold}_best_model"
+        if not any(model_file.parent.name == expected for model_file in checkpoints):
+            raise RuntimeError(
+                f"S1 transfer fold {keep_fold} has no local checkpoint, but other fold checkpoints exist. "
+                "Refusing to release checkpoints; restore the complete S1 archive or retrain."
+            )
     for model_file in checkpoints:
         fold_dir = model_file.parent
         if keep_fold is None or fold_dir.name != f"fold_{keep_fold}_best_model":
             shutil.rmtree(fold_dir, ignore_errors=True)
     print(f"S{task} checkpoint archive verified; local final weights released." +
-          (" S1 fold 2 remains local for transfer." if task == 1 else ""), flush=True)
+          (f" S1 fold {keep_fold} (highest validation P@1) remains local for transfer." if task == 1 else ""),
+          flush=True)
 
 
 def upload_and_release(task: int) -> None:
@@ -325,6 +347,12 @@ def upload_and_release(task: int) -> None:
         raise RuntimeError(
             f"No final checkpoints found for S{task} and no verified remote archive: {output}. "
             "Local weights were not assumed to be backed up."
+        )
+    expected_folds = expected_fold_count(output)
+    if len(checkpoints) != expected_folds:
+        raise RuntimeError(
+            f"S{task} has {len(checkpoints)} final fold checkpoint(s), expected {expected_folds}. "
+            "Refusing to create an incomplete checkpoint archive; restore the complete archive or retrain."
         )
 
     staging.mkdir(parents=True, exist_ok=True)
@@ -385,9 +413,60 @@ def upload_and_release(task: int) -> None:
     release_local_checkpoints(task, checkpoints)
 
 
+def _s1_fold_metric(record: dict[str, object]) -> float:
+    value = record.get("best_metric")
+    if _finite_number(value):
+        return float(value)
+    history = record.get("history")
+    if isinstance(history, list):
+        values = [entry["eval_precision_at_1"] for entry in history
+                  if isinstance(entry, dict) and _finite_number(entry.get("eval_precision_at_1"))]
+        if values:
+            return float(max(values))
+    raise RuntimeError(f"S1 fold record has no usable validation P@1 metric: fold={record.get('fold')}")
+
+
+def select_s1_fold(output: Path | None = None) -> tuple[int, list[dict[str, object]]]:
+    """Choose the final S1 fold with the highest validation P@1 (paper protocol)."""
+    output = output or output_for(1)
+    run = read_json(output / "run.json")
+    if not run or run.get("status") != "completed":
+        raise RuntimeError(f"S1 is not completed; cannot select its transfer fold: {output}")
+    folds = run.get("folds")
+    if not isinstance(folds, list) or not folds or any(not isinstance(record, dict) for record in folds):
+        raise RuntimeError(f"S1 run.json has no valid fold records; cannot select transfer fold: {output}")
+    expected = expected_fold_count(output)
+    seen = {int(record.get("fold", 0)) for record in folds}
+    if seen != set(range(1, expected + 1)):
+        raise RuntimeError(f"S1 run.json must contain folds 1..{expected}; found {sorted(seen)}")
+    ranking = sorted(
+        (dict(record, best_metric=_s1_fold_metric(record)) for record in folds),
+        key=lambda record: (-float(record["best_metric"]), int(record["fold"])),
+    )
+    return int(ranking[0]["fold"]), ranking
+
+
+def ensure_s1_transfer_selection() -> int:
+    best_fold, ranking = select_s1_fold()
+    record = {
+        "selection_metric": "validation precision_at_1",
+        "selected_fold": best_fold,
+        "folds": [{"fold": int(item["fold"]), "validation_precision_at_1": float(item["best_metric"])}
+                  for item in ranking],
+    }
+    write_json(output_for(1) / "transfer_fold.json", record)
+    print("S1 transfer fold selection (highest validation P@1):", flush=True)
+    for item in record["folds"]:
+        marker = " <- selected" if item["fold"] == best_fold else ""
+        print(f"  fold {item['fold']}: P@1={item['validation_precision_at_1']:.6f}{marker}", flush=True)
+    return best_fold
+
+
 def archive_is_complete(task: int, extracted_output: Path) -> bool:
     run = read_json(extracted_output / "run.json")
     if not run or run.get("status") != "completed":
+        return False
+    if len(final_fold_checkpoints(extracted_output)) != expected_fold_count(extracted_output):
         return False
     test = extracted_output / "predictions/test"
     required = [test / "pred_zho.csv", test / "metrics.json", extracted_output / "oracle_dev/metrics.json"]
@@ -631,6 +710,13 @@ def main() -> int:
     if not final_fold_checkpoints(s1_output):
         raise RuntimeError(f"S1 is marked complete but final fold checkpoints are missing: {s1_output}")
     shutil.rmtree(s1_output / "trainer", ignore_errors=True)
+    s1_transfer_fold = ensure_s1_transfer_selection()
+    selected_s1_checkpoint = s1_output / f"checkpoints/fold_{s1_transfer_fold}_best_model/model.safetensors"
+    if not selected_s1_checkpoint.is_file():
+        raise RuntimeError(
+            f"Selected S1 transfer fold {s1_transfer_fold} is missing its checkpoint: {selected_s1_checkpoint}. "
+            "Restore the complete S1 archive or retrain; no local checkpoint was deleted."
+        )
     upload_and_release(1)
 
     for task, gpu in ((2, 0), (3, 1)):
@@ -647,7 +733,7 @@ def main() -> int:
             output = output_for(task)
             if output.exists():
                 clear_failed_first_fold(task)
-            invoke(task, "run", gpu)
+            invoke(task, "run", gpu, ("--init-fold", str(s1_transfer_fold)))
         if not completed_run(task):
             raise RuntimeError(f"S{task} restore/training/evaluation finished without completion artifacts.")
         upload_and_release(task)

@@ -41,6 +41,7 @@ def argument_parser():
     parser.add_argument("--num-workers", type=int, help="Override data-loader workers; 0 is useful for troubleshooting")
     parser.add_argument("--active-folds", type=int, nargs="+", help="Train selected one-based folds")
     parser.add_argument("--fold-init-seed", type=int, help="Optional deterministic per-fold model initialization seed base")
+    parser.add_argument("--init-fold", type=int, help="S1 fold checkpoint for S2/S3 transfer (default: config init_fold; Kaggle confirmation selects the highest validation P@1 fold)")
     parser.add_argument("--split", choices=("test", "dev"), default="test", help="End-to-end evaluation split; oracle always uses dev")
     parser.add_argument("--checkpoint-root", type=Path, help="Evaluate existing ROOT/subtaskN/fold_N_best_model; no training")
     parser.add_argument("--s1-predictions", type=Path, help="S1 prediction CSV when evaluating S2/S3 without selecting S1")
@@ -56,7 +57,7 @@ def configured_runs(arguments):
     cache = Path(arguments.cache_dir or os.environ.get("POLAR_CACHE_DIR", root.parent / ".cache/huggingface/hub")).expanduser().resolve()
     run_dir = arguments.run_dir.expanduser().resolve()
     overrides = {"data_dir": str(data), "cache_dir": str(cache)}
-    for name in ("model_name", "device", "num_workers", "active_folds", "fold_init_seed"):
+    for name in ("model_name", "device", "num_workers", "active_folds", "fold_init_seed", "init_fold"):
         if getattr(arguments, name) is not None:
             overrides[name] = getattr(arguments, name)
     if arguments.model_name and Path(arguments.model_name).expanduser().exists():
@@ -77,7 +78,8 @@ def configured_runs(arguments):
     if len({cfg.task for cfg in runs}) != len(runs):
         raise ValueError("Select at most one configuration per task in each invocation")
     runs.sort(key=lambda cfg: cfg.task)
-    # Transfer for every downstream variant remains tied to final S1 fold 2.
+    # Transfer uses the configured init_fold (fold 2 reproduces the legacy notebooks;
+    # the Kaggle confirmation runner overrides it with the best S1 validation P@1 fold).
     selected_s1 = next((cfg for cfg in runs if cfg.task == 1 and cfg.variant == "final"), None)
     if selected_s1:
         upstream = selected_s1.checkpoint_path(1).parent

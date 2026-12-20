@@ -8,7 +8,7 @@ Research code for **Chinese polarization analysis** using ERNIE-3.0, SoftTriple 
 
 ## Method
 
-Subtask 1 learns normalized representations with SoftTriple loss and averages kNN votes from five folds. Subtasks 2 and 3 independently initialize their encoders from **Subtask 1 fold 2**, then fine-tune with Asymmetric Loss. Subtask 1 predictions gate both downstream outputs by sample ID.
+Subtask 1 learns normalized representations with SoftTriple loss and averages kNN votes from five folds. Subtasks 2 and 3 independently initialize their encoders from the **best-performing Subtask 1 fold by validation P@1** (fold 2 in the original notebooks/run), then fine-tune with Asymmetric Loss. Subtask 1 predictions gate both downstream outputs by sample ID.
 
 ```mermaid
 flowchart LR
@@ -122,7 +122,7 @@ multilabel.calibrate(s2)
 p2 = multilabel.predict(s2, s2.csv_path("test"), subtask1_predictions=p1)
 ```
 
-Existing checkpoints must match the backbone, head dimensions, label order, training IDs, and folds. Transfer uses `transfer_checkpoint_dir` and explicit `init_fold: 2`; full loads are strict and encoder transfers report missing/unexpected keys. Historical checkpoints and ID artifacts were not present during this refactor, so historical prediction parity remains unverified.
+Existing checkpoints must match the backbone, head dimensions, label order, training IDs, and folds. Transfer uses `transfer_checkpoint_dir` and `init_fold`; the repository config default is `init_fold: 2` to match the legacy notebooks, while `--init-fold N` selects another S1 fold and the Kaggle confirmation runner selects the highest validation-P@1 fold automatically. Full loads are strict and encoder transfers report missing/unexpected keys. Historical checkpoints and ID artifacts were not present during this refactor, so historical prediction parity remains unverified.
 
 Training writes `config.resolved.json`, `run.json` with device/precision/dependency versions, `folds.json` with ID membership, optimizer audits, and `checkpoints/fold_N_best_model/`. S2/S3 also write OOF arrays and `thresholds.json`. S1 writes fold-specific reference embeddings with ID/label/checkpoint metadata. Predictions preserve all input rows and official column order. Existing training outputs are protected: choose a new output directory for another run.
 
