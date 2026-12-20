@@ -5,6 +5,7 @@ from pathlib import Path
 import gc
 import hashlib
 import json
+import shutil
 
 import numpy as np
 import torch
@@ -209,6 +210,11 @@ def train(cfg):
             }
             run["folds"].append(record)
             write_json(output / "run.json", run)
+            if not cfg.save_optimizer_state:
+                # The selected fold has been copied to its final checkpoint.
+                # Trainer's intermediate best-model snapshots are duplicates
+                # and can be larger than the Kaggle working disk budget.
+                shutil.rmtree(arguments.output_dir, ignore_errors=True)
             del trainer, loss_module, kwargs, model, train_dataset, val_dataset
             gc.collect()
             if torch.cuda.is_available():

@@ -93,4 +93,6 @@ S2 and S3 use separate output directories and are independent after S1. This use
 
 The full encoder is downloaded into `POLAR_CACHE_DIR` on first use. Outputs and caches under `/kaggle/working` survive during the current session but are not a durable backup. Attach a Kaggle Dataset or download the confirmation directory after each task if you need it across sessions. Do not reuse a directory containing `run.json` or fold checkpoints for a new training run; choose another `POLAR_CONFIRM_RUN`.
 
+Kaggle's working disk must hold the model cache and final checkpoints. If S1 completed with an older runner, its `subtask1/final/trainer/` directory may still contain duplicate snapshots. After verifying S1's `run.json` says `completed` and its five final fold checkpoints exist, that specific `trainer/` directory can be removed to recover disk space; keep `checkpoints/`, predictions, and reports. The current runner removes each temporary Trainer fold directory after copying its final checkpoint.
+
 The refactor is published on `refactor/polar-research-package`, so the `git clone --branch ...` command above can be used directly from Kaggle.

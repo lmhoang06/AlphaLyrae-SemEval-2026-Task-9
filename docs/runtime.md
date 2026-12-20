@@ -20,7 +20,7 @@ The optimized routines were checked against the original notebook functions and 
 
 Best checkpoints contain weights, configuration, tokenizer, and Trainer selection/history metadata. By default, `save_optimizer_state: false` prevents Trainer from repeatedly writing optimizer moments, scheduler, scaler, and RNG snapshots. This does not change updates or best-model selection; optimizer/scheduler state stays live in memory during training. On the approximately 297-million-parameter S1 model, each optimizer snapshot previously occupied about 2.2 GiB in addition to 1.1 GiB of weights.
 
-Set `save_optimizer_state: true` to retain those additional training snapshots. The manual confirmation runner does not implement interrupted-training resumption, regardless of this option. Existing checkpoints and interrupted runs are not deleted or rewritten by this change.
+After each successful fold, the default path also removes that fold's temporary Trainer checkpoint directory; the selected model has already been copied to the final `checkpoints/fold_N_best_model/` location and the temporary weights are duplicates. This limits disk use during later folds. Set `save_optimizer_state: true` to retain the Trainer snapshots, including optimizer state. The manual confirmation runner does not implement interrupted-training resumption, regardless of this option. Existing checkpoints and interrupted runs are not deleted or rewritten by this change.
 
 ## Load complete checkpoints efficiently
 
