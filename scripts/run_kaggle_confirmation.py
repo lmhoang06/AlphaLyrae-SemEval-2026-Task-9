@@ -46,7 +46,7 @@ def completed_run(task: int) -> bool:
     if not run or run.get("status") != "completed":
         return False
     test = output / "predictions/test"
-    required = (test / "pred_zho.csv", test / "metrics.json")
+    required = (test / "pred_zho.csv", test / "metrics.json", output / "oracle_dev/metrics.json")
     if task > 1:
         required += (output / "thresholds.json", output / "oof.npz")
     return all(path.is_file() for path in required)
@@ -305,16 +305,22 @@ def upload_and_release(task: int) -> None:
 
     dataset = checkpoint_dataset(task)
     staging = RUN_DIR / ".checkpoint-upload" / f"subtask{task}"
+    legacy_archive_name = f"subtask{task}-checkpoints.tar"
     force_upgrade = task in ARCHIVE_UPGRADE_REQUIRED
     dataset_exists, remote_archive = find_remote_archive(task)
-    if remote_archive and not force_upgrade:
+    if remote_archive:
         remote_name, _ = remote_archive
-        print(f"Kaggle Dataset already contains {remote_name}; skipping duplicate upload.", flush=True)
-        receipt_path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(receipt_path, {"dataset": dataset, "archive": remote_name, "verified_existing_at": datetime.now(timezone.utc).isoformat()})
-        shutil.rmtree(staging, ignore_errors=True)
-        release_local_checkpoints(task, checkpoints)
-        return
+        if remote_name == legacy_archive_name:
+            print(f"Kaggle Dataset only has the legacy incomplete {remote_name}; uploading a complete replacement.", flush=True)
+            force_upgrade = True
+        elif not force_upgrade:
+            print(f"Kaggle Dataset already contains {remote_name}; skipping duplicate upload.", flush=True)
+            receipt_path.parent.mkdir(parents=True, exist_ok=True)
+            write_json(receipt_path, {"dataset": dataset, "archive": remote_name,
+                                      "verified_existing_at": datetime.now(timezone.utc).isoformat()})
+            shutil.rmtree(staging, ignore_errors=True)
+            release_local_checkpoints(task, checkpoints)
+            return
     if not checkpoints:
         raise RuntimeError(
             f"No final checkpoints found for S{task} and no verified remote archive: {output}. "
@@ -324,12 +330,19 @@ def upload_and_release(task: int) -> None:
     staging.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     existing_archives = sorted(
-        staging.glob(f"subtask{task}-checkpoints-*.tar"), key=lambda path: path.stat().st_mtime,
+        (path for path in staging.glob(f"subtask{task}-checkpoints*.tar")),
+        key=lambda path: path.stat().st_mtime,
     )
-    if existing_archives and not force_upgrade:
+    for stale in existing_archives[:-1]:
+        stale.unlink(missing_ok=True)
+    if existing_archives:
         archive = existing_archives[-1]
+        if archive.name == legacy_archive_name:
+            archive.unlink(missing_ok=True)
+            archive = staging / f"subtask{task}-checkpoints-{stamp}.tar"
     else:
         archive = staging / f"subtask{task}-checkpoints-{stamp}.tar"
+    (staging / f".{archive.name}.partial").unlink(missing_ok=True)
     metadata = {
         "title": f"AlphaLyrae POLAR S{task} checkpoints",
         "id": dataset,
@@ -373,10 +386,11 @@ def upload_and_release(task: int) -> None:
 
 
 def archive_is_complete(task: int, extracted_output: Path) -> bool:
-    if not (extracted_output / "run.json").is_file():
+    run = read_json(extracted_output / "run.json")
+    if not run or run.get("status") != "completed":
         return False
     test = extracted_output / "predictions/test"
-    required = [test / "pred_zho.csv", test / "metrics.json"]
+    required = [test / "pred_zho.csv", test / "metrics.json", extracted_output / "oracle_dev/metrics.json"]
     if task > 1:
         required += [extracted_output / "thresholds.json", extracted_output / "oof.npz"]
     return all(path.is_file() for path in required)
@@ -403,19 +417,33 @@ def _extract_zip(archive: Path, destination: Path) -> None:
 
 
 def _extract_downloaded_archive(download_dir: Path, archive_name: str, expanded: Path) -> None:
-    exact = sorted(download_dir.rglob(archive_name))
-    if exact:
-        _extract_tar(exact[0], expanded)
-        return
-    zips = sorted(download_dir.rglob("*.zip"))
-    if not zips:
-        raise RuntimeError(f"Downloaded Kaggle archive {archive_name} not found under {download_dir}")
-    for archive in zips:
-        _extract_zip(archive, expanded)
-    tars = sorted(expanded.rglob(archive_name))
-    if not tars:
-        raise RuntimeError(f"Downloaded zip did not contain {archive_name}; extracted files remain for diagnosis")
-    _extract_tar(tars[0], expanded)
+    candidates = [
+        path for path in sorted(download_dir.rglob("*"))
+        if path.is_file() and expanded not in path.parents
+    ]
+    if not candidates:
+        raise RuntimeError(f"Kaggle download for {archive_name} produced no file under {download_dir}")
+    extracted_any = False
+    extracted_zip = False
+    for path in candidates:
+        if zipfile.is_zipfile(path):
+            _extract_zip(path, expanded)
+            extracted_any = True
+            extracted_zip = True
+        elif tarfile.is_tarfile(path):
+            _extract_tar(path, expanded)
+            extracted_any = True
+    if extracted_zip:
+        # Kaggle sometimes serves a zip wrapper around the requested tar.
+        for path in sorted(expanded.rglob("*")):
+            if path.is_file() and (path.name == archive_name or path.suffixes[-1:] == [".tar"]) and tarfile.is_tarfile(path):
+                _extract_tar(path, expanded)
+                break
+    if not extracted_any and not any(expanded.iterdir()):
+        raise RuntimeError(
+            f"Downloaded Kaggle file for {archive_name} is not a readable tar/zip archive; "
+            "inspect the Kaggle CLI download output above"
+        )
 
 
 def _locate_restored_output(task: int, expanded: Path) -> Path:
