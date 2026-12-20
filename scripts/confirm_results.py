@@ -39,6 +39,8 @@ def argument_parser():
     parser.add_argument("--model-name", help="Hub model ID or local encoder/tokenizer directory")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--num-workers", type=int, help="Override data-loader workers; 0 is useful for troubleshooting")
+    parser.add_argument("--active-folds", type=int, nargs="+", help="Train selected one-based folds")
+    parser.add_argument("--fold-init-seed", type=int, help="Optional deterministic per-fold model initialization seed base")
     parser.add_argument("--split", choices=("test", "dev"), default="test", help="End-to-end evaluation split; oracle always uses dev")
     parser.add_argument("--checkpoint-root", type=Path, help="Evaluate existing ROOT/subtaskN/fold_N_best_model; no training")
     parser.add_argument("--s1-predictions", type=Path, help="S1 prediction CSV when evaluating S2/S3 without selecting S1")
@@ -54,7 +56,7 @@ def configured_runs(arguments):
     cache = Path(arguments.cache_dir or os.environ.get("POLAR_CACHE_DIR", root.parent / ".cache/huggingface/hub")).expanduser().resolve()
     run_dir = arguments.run_dir.expanduser().resolve()
     overrides = {"data_dir": str(data), "cache_dir": str(cache)}
-    for name in ("model_name", "device", "num_workers"):
+    for name in ("model_name", "device", "num_workers", "active_folds", "fold_init_seed"):
         if getattr(arguments, name) is not None:
             overrides[name] = getattr(arguments, name)
     if arguments.model_name and Path(arguments.model_name).expanduser().exists():

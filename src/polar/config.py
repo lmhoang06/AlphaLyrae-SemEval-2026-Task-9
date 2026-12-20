@@ -37,6 +37,7 @@ class ExperimentConfig:
     num_workers: int = 4
     cache_tokenization: bool = True
     save_optimizer_state: bool = False
+    fold_init_seed: int | None = None
     learning_rate: float = 2e-5
     weight_decay: float = 0.01
     warmup_ratio: float = 0.1
@@ -98,8 +99,9 @@ class ExperimentConfig:
             raise ValueError("active_folds must contain one-based fold numbers")
         if (type(self.num_workers) is not int or self.num_workers < 0
                 or type(self.init_fold) is not int or self.init_fold < 1
+                or (self.fold_init_seed is not None and (type(self.fold_init_seed) is not int or self.fold_init_seed < 0))
                 or type(self.seed) is not int or self.seed < 0):
-            raise ValueError("num_workers must be nonnegative and init_fold one-based")
+            raise ValueError("Invalid worker count, fold initialization seed, or one-based init_fold")
         if self.transfer and (self.task == 1 or not self.transfer_checkpoint_dir):
             raise ValueError("Downstream transfer requires transfer_checkpoint_dir")
         if self.gamma_neg is not None and (self.task == 1 or len(self.gamma_neg) != len(self.labels)):

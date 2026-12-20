@@ -154,6 +154,8 @@ def train(cfg):
             train_indices, val_indices = folds[number - 1]
             train_dataset = dataset.select(train_indices)
             val_dataset = dataset.select(val_indices)
+            if cfg.fold_init_seed is not None:
+                seed_everything(cfg.fold_init_seed + number)
             model = build_model(cfg)
             transfer_report = None
             if cfg.transfer:
@@ -205,7 +207,7 @@ def train(cfg):
                 "fold": number, "checkpoint": str(path), "checkpoint_sha256": sha256(path / "model.safetensors"),
                 "model_revision": getattr(model.config, "_commit_hash", None),
                 "transfer": transfer_report, "optimizer": audit, "train_metrics": training_result.metrics,
-                "best_metric": float(trainer.state.best_metric), "best_checkpoint": trainer.state.best_model_checkpoint,
+                "best_metric": float(trainer.state.best_metric), "best_checkpoint": str(path),
                 "history": trainer.state.log_history,
             }
             run["folds"].append(record)

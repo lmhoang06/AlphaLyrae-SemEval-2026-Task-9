@@ -27,6 +27,7 @@ cd AlphaLyrae-SemEval-2026-Task-9
 # Install the package dependencies into the Kaggle Python environment.
 # Kaggle commonly already has torch; the resolver keeps a compatible install.
 python -m pip install -e .
+python -m pip install kaggle
 
 export POLAR_DATA_DIR=/kaggle/working/data-public
 export POLAR_CONFIRM_RUN=/kaggle/working/outputs/confirmation-kaggle-01
@@ -38,50 +39,41 @@ export POLAR_CUDA_VISIBLE_DEVICES=0
 export OMP_NUM_THREADS=2
 ```
 
-Run a no-training preflight before committing GPU time:
+In Kaggle Notebook **Add-ons → Secrets**, add a secret labeled `KAGGLE_API_TOKEN` using a token from Kaggle account settings. The orchestrator uploads each completed subtask's checkpoint bundle to a private Kaggle Dataset named `alphalyrae-polar-subtaskN-checkpoints` under your username. No token is written to the notebook or repository.
 
-```bash
-bash scripts/run_confirmation.sh subtask1 plan
-```
-
-Run S1 in its own cell first, keeping the same `POLAR_CONFIRM_RUN`. Save its output to a log so a Kaggle cell failure preserves the Python traceback:
-
-```bash
-set -o pipefail
-bash scripts/run_confirmation.sh subtask1 run 2>&1 | tee /kaggle/working/subtask1.log
-```
-
-Wait for exit code 0 and verify that `subtask1/final/run.json` says `"status": "completed"` and `subtask1/final/predictions/test/pred_zho.csv` exists before launching downstream work. S2 and S3 both transfer from the S1 fold 2 checkpoint and use its test prediction CSV. Save or download `/kaggle/working/outputs/confirmation-kaggle-01/` after S1 if the session may be reclaimed.
-
-If S1 fails, do not start the dual-GPU cell. Inspect these files and the final traceback in the Kaggle output:
-
-```bash
-cat /kaggle/working/outputs/confirmation-kaggle-01/subtask1/final/run.json
-ls -lt /kaggle/working/outputs/confirmation-kaggle-01/confirmation
-tail -n 100 /kaggle/working/subtask1.log
-```
-
-`run.json` records the completed folds and, for a caught training exception, its error. A status left as `running` usually means the process was terminated before it could record the exception. The current runner does not resume an interrupted fold; preserve the directory and logs when diagnosing instead of rerunning training into the same output path.
-
-## Save and Run All
-
-Kaggle notebooks run the saved cells from the start. After the idempotent setup cell, use the orchestrator below as the training cell. It reuses completed S1, removes only failed S2/S3 first-fold outputs with no completed fold checkpoint, and writes logs under the confirmation directory. It runs S2 then S3 sequentially because the T4s share the same working disk.
+Optionally run a no-training preflight. Since Kaggle shell cells have separate environments, set the data path in this cell too:
 
 ```bash
 %%bash
-set -euo pipefail
 cd /kaggle/working/AlphaLyrae-SemEval-2026-Task-9
-export POLAR_DATA_DIR=/kaggle/working/data-public
-export POLAR_CONFIRM_RUN=/kaggle/working/outputs/confirmation-kaggle-01
-export POLAR_CACHE_DIR=/kaggle/working/huggingface/hub
-export HF_HOME=/kaggle/working/huggingface
-export HF_HUB_CACHE="$POLAR_CACHE_DIR"
-export POLAR_DEVICE=cuda
-export OMP_NUM_THREADS=2
-python scripts/run_kaggle_confirmation.py
+POLAR_DATA_DIR=/kaggle/working/data-public bash scripts/run_confirmation.sh subtask1 plan
 ```
 
-The script reuses S1 only when its completion record and test predictions are present. It archives failed first-fold run metadata before clearing that task's incomplete output and stops for manual review if any downstream final fold checkpoint already exists. S2 and S3 run on different T4s, one after the other; a single training process still sees exactly one GPU.
+For training, use the Save and Run All orchestrator below; it captures per-task logs and handles a failed first-fold retry without asking you to intervene during the notebook run.
+
+## Save and Run All
+
+Kaggle notebooks run the saved cells from the start. After the idempotent setup cell, use this Python cell as the training cell. Replace `your-kaggle-username` once. It reads the token from Kaggle Secrets, reuses completed S1, removes only failed S2/S3 first-fold outputs with no completed fold checkpoint, and writes logs under the confirmation directory.
+
+```python
+import os
+import subprocess
+import sys
+from kaggle_secrets import UserSecretsClient
+
+os.environ.update({
+    "POLAR_DATA_DIR": "/kaggle/working/data-public",
+    "POLAR_CONFIRM_RUN": "/kaggle/working/outputs/confirmation-kaggle-01",
+    "POLAR_CACHE_DIR": "/kaggle/working/huggingface/hub",
+    "POLAR_CHECKPOINT_DATASET_OWNER": "your-kaggle-username",
+})
+os.environ["KAGGLE_API_TOKEN"] = UserSecretsClient().get_secret("KAGGLE_API_TOKEN")
+subprocess.run([sys.executable, "scripts/run_kaggle_confirmation.py"], check=True)
+```
+
+For a new S1 run, five fold workers run in pairs on the two T4s. Per-fold data, batch, loss, optimizer, and Trainer seed stay the same. A deterministic fold-specific initialization seed replaces the previous sequential RNG carryover, so the fold runs are reproducible but are not bit-for-bit equivalent to the old sequential S1 run. Existing completed S1 is reused and never retrained.
+
+After each completed fold, the temporary Trainer checkpoint copies are removed. After each task's predictions and evaluations finish, all its final checkpoints are archived to its private Kaggle Dataset and verified before local copies are deleted. S1 fold 2 remains local for S2/S3 transfer. The remote datasets retain all final checkpoints; local logs, predictions, OOF arrays, thresholds, and reports remain under the confirmation directory. S2 and S3 run sequentially to reduce shared-disk peaks.
 
 ## Runtime and persistence
 
