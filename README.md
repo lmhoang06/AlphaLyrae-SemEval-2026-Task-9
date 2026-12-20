@@ -84,6 +84,7 @@ The five tutorial notebooks keep **training, calibration, and prediction in sepa
 
 | Notebook | Purpose |
 | --- | --- |
+| [06_kaggle_confirmation.ipynb](notebooks/06_kaggle_confirmation.ipynb) | Upload directly to Kaggle: dual-T4 setup, preflight, training, private checkpoint uploads, and results for Save and Run All |
 | [01_subtask1.ipynb](notebooks/01_subtask1.ipynb) | Train S1 folds or run fixed kNN prediction |
 | [02_subtask2.ipynb](notebooks/02_subtask2.ipynb) | Transfer, OOF calibration, and type prediction |
 | [03_subtask3.ipynb](notebooks/03_subtask3.ipynb) | Independent manifestation branch |

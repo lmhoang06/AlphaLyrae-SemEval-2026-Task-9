@@ -1,5 +1,7 @@
 # Kaggle and Colab runs
 
+**Use the ready-to-upload [Kaggle notebook](../notebooks/06_kaggle_confirmation.ipynb)** for Save and Run All. It includes settings, setup, Kaggle Secrets checks, GPU/data preflight, training, diagnostic logs, and result display in execution order. The commands below are reference material; do not run a separate S1 training cell before the notebook's orchestrator.
+
 The confirmation runner is portable after the repository branch has been published. It does not require the local `.venv`; the wrapper falls back to `python3` and adds `src/` to `PYTHONPATH`. The data repository remains a separate checkout.
 
 ## Prepare a Kaggle notebook
