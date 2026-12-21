@@ -28,6 +28,8 @@ CHECKPOINT_OWNER = os.environ.get("POLAR_CHECKPOINT_DATASET_OWNER")
 ARCHIVE_UPGRADE_REQUIRED: set[int] = set()
 KAGGLE_DATASET_TIMEOUT_SECONDS = int(os.environ.get("POLAR_KAGGLE_DATASET_TIMEOUT_SECONDS", "7200"))
 KAGGLE_POLL_SECONDS = 30
+EXPANDED_LAYOUT_NAME = "<expanded-dataset-layout>"
+EXPECTED_FOLDS = 5
 
 
 def read_json(path: Path):
@@ -221,7 +223,35 @@ def wait_for_dataset_files(dataset: str) -> dict[str, dict[str, object]]:
         time.sleep(min(KAGGLE_POLL_SECONDS, remaining))
 
 
-def wait_for_dataset_archive(dataset: str, archive_name: str) -> dict[str, dict[str, object]]:
+def remote_layout_is_complete(task: int, files: dict[str, dict[str, object]]) -> bool:
+    """Check the file layout Kaggle exposes after expanding an uploaded tar."""
+    prefix = f"subtask{task}/final/"
+    names = {name.lstrip("./") for name in files}
+    required = {
+        f"{prefix}run.json",
+        f"{prefix}predictions/test/pred_zho.csv",
+        f"{prefix}predictions/test/metrics.json",
+        f"{prefix}oracle_dev/metrics.json",
+    }
+    if task > 1:
+        required.update({f"{prefix}thresholds.json", f"{prefix}oof.npz"})
+    required.update(
+        f"{prefix}checkpoints/fold_{fold}_best_model/model.safetensors"
+        for fold in range(1, EXPECTED_FOLDS + 1)
+    )
+    return required.issubset(names)
+
+
+def remote_backup_size(backup: tuple[str, dict[str, object]]) -> int:
+    name, info = backup
+    if name == EXPANDED_LAYOUT_NAME:
+        return int(info.get("total_size") or 0)
+    return int(info.get("size") or 0)
+
+
+def wait_for_dataset_backup(
+    task: int, dataset: str, archive_name: str,
+) -> tuple[str, dict[str, object]]:
     deadline = time.monotonic() + KAGGLE_DATASET_TIMEOUT_SECONDS
     last_status = ""
     last_files_output = ""
@@ -230,16 +260,19 @@ def wait_for_dataset_archive(dataset: str, archive_name: str) -> dict[str, dict[
         files = probe["files"]
         last_status = str(probe["status_output"])
         last_files_output = str(probe["files_output"])
-        if isinstance(files, dict) and archive_name in files:
-            return files
+        if isinstance(files, dict):
+            if archive_name in files:
+                return archive_name, files[archive_name]
+            if remote_layout_is_complete(task, files):
+                return EXPANDED_LAYOUT_NAME, {"total_size": sum(int(item.get("size") or 0) for item in files.values())}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError(
-                f"Timed out waiting for {archive_name} in Kaggle Dataset {dataset}.\n"
+                f"Timed out waiting for the S{task} backup in Kaggle Dataset {dataset}.\n"
                 f"Last status output:\n{last_status[-2000:]}\nLast files output:\n{last_files_output[-2000:]}"
             )
         print(
-            f"Waiting for {archive_name} in {dataset} (status={last_status[-200:]!r}, "
+            f"Waiting for S{task} backup in {dataset} (status={last_status[-200:]!r}, "
             f"files_listable={files is not None}); retrying in {KAGGLE_POLL_SECONDS}s "
             f"({remaining / 60:.1f} min remain).", flush=True,
         )
@@ -247,7 +280,7 @@ def wait_for_dataset_archive(dataset: str, archive_name: str) -> dict[str, dict[
 
 
 def find_remote_archive(task: int) -> tuple[bool, tuple[str, dict[str, object]] | None]:
-    """Return whether the task Dataset exists and its newest matching archive."""
+    """Return whether the task Dataset exists and its newest verified backup."""
     dataset = checkpoint_dataset(task)
     probe = probe_dataset(dataset)
     if not probe["exists"]:
@@ -257,7 +290,14 @@ def find_remote_archive(task: int) -> tuple[bool, tuple[str, dict[str, object]] 
     pattern = re.compile(rf"^subtask{task}-checkpoints(?:-\d{{8}}T\d{{6}}Z)?\.tar$")
     matches = [(name, info) for name, info in files.items() if pattern.fullmatch(name)]
     if not matches:
-        print(f"Kaggle Dataset {dataset} exists but has no subtask {task} archive yet.", flush=True)
+        if remote_layout_is_complete(task, files):
+            total_size = sum(int(info.get("size") or 0) for info in files.values())
+            print(
+                f"Kaggle Dataset {dataset} contains a complete expanded S{task} backup; "
+                "the uploaded tar was expanded by Kaggle.", flush=True,
+            )
+            return True, (EXPANDED_LAYOUT_NAME, {"total_size": total_size, "layout": "expanded"})
+        print(f"Kaggle Dataset {dataset} exists but has no complete S{task} backup yet.", flush=True)
         return True, None
     return True, max(matches, key=lambda item: (str(item[1].get("created", "")), item[0]))
 
@@ -336,9 +376,10 @@ def upload_and_release(task: int) -> None:
             print(f"Kaggle Dataset only has the legacy incomplete {remote_name}; uploading a complete replacement.", flush=True)
             force_upgrade = True
         elif not force_upgrade:
-            print(f"Kaggle Dataset already contains {remote_name}; skipping duplicate upload.", flush=True)
+            description = "a complete expanded backup" if remote_name == EXPANDED_LAYOUT_NAME else remote_name
+            print(f"Kaggle Dataset already contains {description}; skipping duplicate upload.", flush=True)
             receipt_path.parent.mkdir(parents=True, exist_ok=True)
-            write_json(receipt_path, {"dataset": dataset, "archive": remote_name,
+            write_json(receipt_path, {"dataset": dataset, "backup": remote_name,
                                       "verified_existing_at": datetime.now(timezone.utc).isoformat()})
             shutil.rmtree(staging, ignore_errors=True)
             release_local_checkpoints(task, checkpoints)
@@ -404,11 +445,12 @@ def upload_and_release(task: int) -> None:
         command, action, print_output=True,
         error_markers=("Dataset creation error", "Dataset version creation error", "creation error:", "version creation error:"),
     )
-    wait_for_dataset_archive(dataset, archive.name)
+    verified_name, _ = wait_for_dataset_backup(task, dataset, archive.name)
     ARCHIVE_UPGRADE_REQUIRED.discard(task)
 
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(receipt_path, {"dataset": dataset, "archive": archive.name, "uploaded_at": datetime.now(timezone.utc).isoformat()})
+    write_json(receipt_path, {"dataset": dataset, "backup": verified_name,
+                              "uploaded_at": datetime.now(timezone.utc).isoformat()})
     shutil.rmtree(staging, ignore_errors=True)
     release_local_checkpoints(task, checkpoints)
 
@@ -539,7 +581,7 @@ def restore_task_output(task: int) -> bool:
     if remote_archive is None:
         return False
     archive_name, archive_info = remote_archive
-    archive_size = int(archive_info.get("size") or 0)
+    archive_size = remote_backup_size(remote_archive)
     if archive_size:
         require_free_space(archive_size * 2 + 2**30, f"download and extract the S{task} archive")
 
@@ -547,8 +589,11 @@ def restore_task_output(task: int) -> bool:
     download_dir.mkdir(parents=True, exist_ok=True)
     try:
         print(f"Restoring S{task} outputs from {dataset} ({archive_name}).", flush=True)
+        download_args = ["datasets", "download", dataset, "--path", str(download_dir)]
+        if archive_name != EXPANDED_LAYOUT_NAME:
+            download_args[3:3] = ["--file", archive_name]
         run_kaggle(
-            ["datasets", "download", dataset, "--file", archive_name, "--path", str(download_dir)],
+            download_args,
             f"Kaggle Dataset download for S{task}", print_output=True,
         )
         expanded = download_dir / "expanded"
